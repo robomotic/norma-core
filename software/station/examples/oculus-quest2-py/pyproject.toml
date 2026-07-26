@@ -1,0 +1,8 @@
+[project]
+name = "oculus-quest2-bridge"
+version = "0.1.0"
+description = "Stream Meta Quest 2 head/controller pose over WebXR into a NormaCore Quest2State queue, and mirror the station camera feed back into the headset"
+requires-python = ">=3.10"
+dependencies = [
+    "websockets>=12.0",
+]

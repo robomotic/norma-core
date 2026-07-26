@@ -1,0 +1,69 @@
+syntax = "proto3";
+
+package oculus_quest2;
+
+enum Handedness {
+    HAND_UNSPECIFIED = 0;
+    HAND_LEFT        = 1;
+    HAND_RIGHT       = 2;
+}
+
+message Vec3 {
+    float x = 1;
+    float y = 2;
+    float z = 3;
+}
+
+message Quaternion {
+    float x = 1;
+    float y = 2;
+    float z = 3;
+    float w = 4;
+}
+
+message Pose {
+    bool       valid       = 1; // false if XRFrame.getPose() returned null this frame
+    Vec3       position    = 2;
+    Quaternion orientation = 3;
+}
+
+// Digital + analog button, covers trigger/grip/A/B/menu - WebXR gamepad
+// buttons all expose {pressed, touched, value}.
+message ButtonState {
+    bool  pressed = 1;
+    bool  touched = 2;
+    float value   = 3; // 0..1 analog pull, 1.0 for pure digital buttons
+}
+
+message ThumbstickState {
+    float x       = 1; // -1..1, XR-standard gamepad axes[2]
+    float y       = 2; // -1..1, XR-standard gamepad axes[3]
+    bool  pressed = 3; // stick click (buttons[3])
+}
+
+message ControllerState {
+    Handedness hand      = 1;
+    bool       connected = 2;
+
+    Pose grip_pose       = 10; // XRInputSource.gripSpace pose (hand/controller body)
+    Pose target_ray_pose = 11; // XRInputSource.targetRaySpace pose (pointing ray)
+
+    ButtonState      trigger    = 20; // buttons[0]
+    ButtonState      grip       = 21; // buttons[1] (squeeze)
+    ThumbstickState  thumbstick = 22; // axes[2..3] + buttons[3]
+    ButtonState      button_a_x = 23; // buttons[4]: A (right controller) / X (left)
+    ButtonState      button_b_y = 24; // buttons[5]: B (right controller) / Y (left)
+    ButtonState      menu       = 25; // left controller only; default/unset on right
+}
+
+message Quest2State {
+    uint64 monotonic_stamp_ns = 1; // bridge capture time, time.monotonic_ns()
+    uint64 local_stamp_ns     = 2; // bridge capture time, time.time_ns()
+    double xr_frame_time_ms   = 3; // browser XRFrame.predictedDisplayTime, informational only
+
+    bool session_active = 5; // browser has an active immersive-vr XRSession
+
+    Pose head_pose = 10;
+
+    repeated ControllerState controllers = 20; // 0-2 entries, one per connected XRInputSource
+}

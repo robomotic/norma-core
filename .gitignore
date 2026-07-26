@@ -3,3 +3,6 @@
 __pycache__
 # Local vendored JS package tarballs for offline installs.
 js-vendor/
+
+# Self-signed TLS cert/key generated locally for the Quest2 WebXR bridge.
+software/station/examples/oculus-quest2-py/certs/
