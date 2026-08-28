@@ -1052,6 +1052,8 @@ const BusCard: React.FC<BusCardProps> = ({
             isWebControlled={isWebControlled}
             gravityCompJointGains={gravityCompSupported ? gravityCompJointGains : undefined}
             onGravityCompJointGainChange={handleGravityCompJointGainChange}
+            pwmGravityCompJointDutyGains={pwmGravityCompSupported ? pwmGravityCompJointDutyGains : undefined}
+            onPwmGravityCompJointDutyGainChange={handlePwmGravityCompJointDutyGainChange}
           />
         ) : (
           <>
@@ -1105,6 +1107,8 @@ const BusCard: React.FC<BusCardProps> = ({
                   isWebControlled={isWebControlled}
                   gravityCompJointGains={gravityCompSupported ? gravityCompJointGains : undefined}
                   onGravityCompJointGainChange={handleGravityCompJointGainChange}
+                  pwmGravityCompJointDutyGains={pwmGravityCompSupported ? pwmGravityCompJointDutyGains : undefined}
+                  onPwmGravityCompJointDutyGainChange={handlePwmGravityCompJointDutyGainChange}
                 />
               </div>
             </div>

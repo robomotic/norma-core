@@ -218,14 +218,41 @@ impl GravityCompPwm {
         self.tasks.read().get(bus).map(|task| *task.max_duty.read())
     }
 
-    /// Unlocks EEPROM and switches the 7 arm motors to open-loop PWM mode,
-    /// then re-locks EEPROM, caps the (largely vestigial in this mode, but
-    /// set for defense in depth) hardware `TorqueLimit`, and enables torque.
-    /// Split into two `send_st3215_commands` calls because `EepromLock` needs
+    /// Zeroes PWM output *before touching `Mode` at all*, then unlocks
+    /// EEPROM and switches the 7 arm motors to open-loop PWM mode, then
+    /// re-locks EEPROM, caps the (largely vestigial in this mode, but set
+    /// for defense in depth) hardware `TorqueLimit`, and enables torque.
+    ///
+    /// The zero-first write matters because `GoalTime` (the register PWM
+    /// duty gets written to) means something unrelated in position mode -
+    /// it isn't reinterpreted as a duty command until `Mode` actually
+    /// becomes 2. Without an explicit zero first, whatever value happened
+    /// to already be sitting in that register from prior position-mode
+    /// operation gets reinterpreted the instant `Mode` flips, and would
+    /// start driving the motor as soon as torque is next enabled - before
+    /// the control loop's own first real `Pwm` write ever reaches it.
+    /// Writing `Pwm(0)` while still in position mode is always safe: it
+    /// just updates the raw register value, with no effect until (and
+    /// unless) `Mode` later makes it meaningful.
+    ///
+    /// Split into three `send_st3215_commands` calls: `EepromLock` needs
     /// two different values (0 then 1) in sequence, and a single call can
     /// only carry one value per register per motor - see the ordering
-    /// comment in `Inference::send_st3215_commands`.
+    /// comment in `Inference::send_st3215_commands`. `Pwm` gets its own
+    /// leading call for the same reason, and also because that ordering
+    /// comment's fixed per-call register order otherwise always emits `Pwm`
+    /// last, after `Torque` - which would defeat the whole point here.
     fn send_setup_commands(normfs: &Arc<NormFS>, bus_id: &str) {
+        let mut zero_pwm_first = Vec::new();
+        for &motor_id in &ARM_MOTOR_IDS {
+            zero_pwm_first.push(Command {
+                target_bus_id: bus_id.to_string(),
+                motor_id: motor_id as u32,
+                command: MotorCommand::Pwm(0),
+            });
+        }
+        Inference::send_st3215_commands(normfs, &Bytes::new(), zero_pwm_first);
+
         let mut unlock_and_mode = Vec::new();
         for &motor_id in &ARM_MOTOR_IDS {
             unlock_and_mode.push(Command {
@@ -408,6 +435,10 @@ impl GravityCompPwm {
                 match bus_state.motors.get(&motor_id) {
                     Some(motor) => {
                         let (lower, upper) = JOINT_LIMITS_RAD[i];
+                        // present_position is already corrected for open-loop
+                        // PWM mode's uncalibrated encoder readback at the
+                        // model layer (inference::model::correct_pwm_mode_position)
+                        // - safe to use directly here.
                         theta[i] = raw_to_joint_angle(motor.present_position, motor.range_min, motor.range_max, lower, upper, &config);
                         if motor.current >= config.pwm_gravity_comp.current_cutoff {
                             over_current = true;
@@ -560,6 +591,20 @@ impl GravityCompPwm {
                     commands.len(),
                     debug_rows
                 );
+                // Diagnostic for confirming what PresentPosition (and
+                // everything else) actually contains while in Mode 2 -
+                // temporary, to be removed once that's understood; see
+                // MotorState::raw_state's doc comment.
+                let raw_dumps: Vec<(u8, String)> = ARM_MOTOR_IDS
+                    .iter()
+                    .filter_map(|id| {
+                        bus_state.motors.get(id).map(|m| {
+                            let hex = m.raw_state.iter().map(|b| format!("{:02x}", b)).collect::<Vec<_>>().join(" ");
+                            (*id, hex)
+                        })
+                    })
+                    .collect();
+                log::info!("PWM gravity comp on bus {}: raw_state_dump={:?}", bus.bus_id, raw_dumps);
             }
 
             Inference::send_st3215_commands(&normfs, &Bytes::new(), commands);
