@@ -45,6 +45,7 @@ const MAX_GRAVITY_COMP_TORQUE_LIMIT = 150;
 // open-loop and has not been validated on real hardware, so enabling it
 // should do nothing until an operator deliberately dials it up.
 const DEFAULT_PWM_GRAVITY_COMP_DUTY_GAIN = 0;
+const MAX_PWM_GRAVITY_COMP_DUTY_GAIN = 500;
 const DEFAULT_PWM_GRAVITY_COMP_MAX_DUTY = 60;
 const MAX_PWM_GRAVITY_COMP_MAX_DUTY = 100;
 
@@ -583,7 +584,7 @@ const BusCard: React.FC<BusCardProps> = ({
       return;
     }
 
-    const clamped = Math.max(nextDutyPerNm, 0);
+    const clamped = Math.min(Math.max(nextDutyPerNm, 0), MAX_PWM_GRAVITY_COMP_DUTY_GAIN);
     const target: motors_mirroring.IMirroringBus = {
       type: motors_mirroring.BusType.MBT_ST3215,
       uniqueId: busSerialNumber,

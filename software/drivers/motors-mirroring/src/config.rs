@@ -44,10 +44,15 @@ pub fn clamp_pwm_gravity_comp_max_duty(value: u16) -> u16 {
 /// Hard ceiling on `duty_per_nm`, including when set live from the UI (see
 /// `gravity_comp_pwm::GravityCompPwm::set_duty_gain`) - independent of any
 /// config-file value. `duty_per_nm` has no natural physical ceiling the way
-/// `gain_rad_per_nm` does (there's no joint-angle range to overshoot), so this
-/// value is chosen generously loose - `PWM_GRAVITY_COMP_MAX_DUTY_CEILING` is
-/// the ceiling that actually matters day-to-day.
-pub const PWM_GRAVITY_COMP_DUTY_GAIN_CEILING: f64 = 1000.0;
+/// `gain_rad_per_nm` does (there's no joint-angle range to overshoot), and
+/// `PWM_GRAVITY_COMP_MAX_DUTY_CEILING` is still the ceiling that actually
+/// matters day-to-day (the real output stays clamped regardless of gain).
+/// Even so, this shouldn't be *unbounded* - a UI input with no visible limit
+/// invites confusion about what's a reasonable value. 500 is chosen with
+/// headroom well above any gain seen in practice so far (peak observed
+/// torque ~0.5 Nm needs ~200 duty-per-Nm to reach the default max duty of
+/// 60), not derived from a physical constraint.
+pub const PWM_GRAVITY_COMP_DUTY_GAIN_CEILING: f64 = 500.0;
 
 pub fn clamp_pwm_gravity_comp_duty_gain(duty_per_nm: f64) -> f64 {
     if !duty_per_nm.is_finite() {

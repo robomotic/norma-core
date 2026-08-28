@@ -1,6 +1,8 @@
 import { st3215 } from '../api/proto';
 
 const ADDR_MIDPOINT = 0x1F;
+const ADDR_MODE = 0x21;
+const MODE_PWM = 2;
 export const ADDR_TORQUE_ENABLE = 0x28;
 export const ADDR_GOAL_POSITION = 0x2A;
 const ADDR_REAL_POSITION = 0x38;
@@ -39,18 +41,43 @@ export function getEffectiveMotorRange(
   return { min: rawMin, max: rawMax, isFallback: false };
 }
 
+// Ordinary signed 16-bit little-endian (two's complement) - a different
+// sign convention than PresentPosition's own sign-bit-plus-magnitude
+// scheme handled in getMotorPosition below.
+function getMotorOffsetSigned(data: Uint8Array): number {
+  if (data.length < ADDR_MIDPOINT + 2) {
+    return 0;
+  }
+  const raw = data[ADDR_MIDPOINT] | (data[ADDR_MIDPOINT + 1] << 8);
+  return raw >= 0x8000 ? raw - 0x10000 : raw;
+}
+
 export function getMotorPosition(data: Uint8Array): number {
   if (data.length < ADDR_REAL_POSITION + 2) {
     return 0;
   }
 
   const position = data[ADDR_REAL_POSITION] | (data[ADDR_REAL_POSITION + 1] << 8);
-  if ((position & SIGN_BIT_MASK) !== 0) {
-    const magnitude = position & MAX_ANGLE_STEP;
-    return (MAX_ANGLE_STEP + 1 - magnitude) & MAX_ANGLE_STEP;
-  } else {
-    return position & MAX_ANGLE_STEP;
+  const raw = (position & SIGN_BIT_MASK) !== 0
+    ? (MAX_ANGLE_STEP + 1 - (position & MAX_ANGLE_STEP)) & MAX_ANGLE_STEP
+    : position & MAX_ANGLE_STEP;
+
+  const mode = data.length > ADDR_MODE ? data[ADDR_MODE] : 0;
+  if (mode !== MODE_PWM) {
+    return raw;
   }
+
+  // While a motor is in open-loop PWM mode, PresentPosition is the raw,
+  // uncorrected encoder reading - the calibration offset normally folded
+  // in by position mode isn't applied. Confirmed empirically on real
+  // hardware (not documented by Feetech); see the matching fix and its
+  // hardware-capture writeup in motors-mirroring's
+  // inference::model::correct_pwm_mode_position (Rust side - this is the
+  // same formula, applied here so every UI consumer of getMotorPosition
+  // sees the true calibrated position too, not just the backend control
+  // loop).
+  const offset = getMotorOffsetSigned(data);
+  return (((raw - offset) % 4096) + 4096) % 4096;
 }
 
 export function getMotorCurrent(data: Uint8Array): number {

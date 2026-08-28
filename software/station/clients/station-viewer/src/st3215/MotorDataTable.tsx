@@ -547,6 +547,7 @@ const MotorDataTable: React.FC<MotorDataTableProps> = ({
                       <input
                         type="number"
                         min={0}
+                        max={500}
                         step={1}
                         value={getPwmGravityGainDisplayValue(motor.id)}
                         onFocus={() => {
