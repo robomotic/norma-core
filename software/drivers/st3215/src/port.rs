@@ -189,6 +189,28 @@ impl St3215Port {
                         eeprom_cache.lock().clear();
                     } else if command.reset.is_some() || command.reg_write.is_some() {
                         eeprom_cache.lock().remove(&(motor_id as u8));
+                    } else if let Some(sync_write_cmd) = &command.sync_write {
+                        // SyncWrite is generic over any register address (see
+                        // Inference::send_st3215_commands in motors-mirroring,
+                        // which uses it for e.g. gravity_comp_pwm's runtime
+                        // Mode register switch) - unlike the single-motor
+                        // reg_write path above, nothing here previously told
+                        // this cache a EEPROM-range SyncWrite had happened, so
+                        // every subsequent poll kept re-serving whatever
+                        // EEPROM snapshot was cached at first connect
+                        // (typically Mode = 0), regardless of what was
+                        // actually just written to the servo. Invalidate for
+                        // every motor this SyncWrite touched whenever its
+                        // address falls in the EEPROM region, so the next
+                        // poll re-reads it fresh instead of serving stale
+                        // cached bytes.
+                        let eeprom_size = protocol::RamRegister::TorqueEnable.address() as u32;
+                        if sync_write_cmd.address < eeprom_size {
+                            let mut cache = eeprom_cache.lock();
+                            for motor in &sync_write_cmd.motors {
+                                cache.remove(&(motor.motor_id as u8));
+                            }
+                        }
                     }
 
                     match Self::process_command(&mut port, &command, &bus_info, &meta).await {

@@ -3,7 +3,7 @@ import Long from 'long';
 import { Camera } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { commandManager } from '@/api/commands';
-import { supportsGravityComp, supportsSt3215Device } from '@/devices/registry';
+import { supportsPwmGravityComp, supportsSt3215Device } from '@/devices/registry';
 import { FrameEntry } from '@/api/frame-parser';
 import { useElementFullscreen } from '@/hooks/useElementFullscreen';
 import { motors_mirroring, st3215, usbvideo } from '@/api/proto.js';
@@ -32,13 +32,15 @@ const MIN_CALIBRATED_RANGE = 100;
 const WEB_CONTROL_STORAGE_TTL_MS = 60_000;
 const WEB_CONTROL_MIRROR_IGNORE_AFTER_LOCAL_REQUEST_MS = 5_000;
 const WEB_CONTROL_MIRROR_CONFIRM_MS = 800;
-// Matches motors-mirroring's GravityCompConfig defaults and hard ceilings
-// (software/drivers/motors-mirroring/src/config.rs) - needs empirical
-// tuning on real hardware, these are just starting points.
-const DEFAULT_GRAVITY_COMP_GAIN = 0.05;
-const MAX_GRAVITY_COMP_GAIN = 1.0;
-const DEFAULT_GRAVITY_COMP_TORQUE_LIMIT = 100;
-const MAX_GRAVITY_COMP_TORQUE_LIMIT = 150;
+// Matches motors-mirroring's PwmGravityCompConfig defaults and hard ceilings
+// (software/drivers/motors-mirroring/src/config.rs). Defaults to 0 (not a
+// small nonzero guess like gravity-comp gain): this control law is fully
+// open-loop and has not been validated on real hardware, so enabling it
+// should do nothing until an operator deliberately dials it up.
+const DEFAULT_PWM_GRAVITY_COMP_DUTY_GAIN = 0;
+const MAX_PWM_GRAVITY_COMP_DUTY_GAIN = 500;
+const DEFAULT_PWM_GRAVITY_COMP_MAX_DUTY = 60;
+const MAX_PWM_GRAVITY_COMP_MAX_DUTY = 100;
 
 type RobotViewMode = 'model' | 'camera';
 type CameraLayoutMode = 'pip' | 'side-by-side' | 'stacked';
@@ -130,53 +132,47 @@ const BusCard: React.FC<BusCardProps> = ({
     m.targets?.some((t) => t.id?.uniqueId === busSerialNumber),
   );
 
-  const gravityCompEntry = mirroringState?.gravityComp?.find(
-    (g) => g.id?.uniqueId === busSerialNumber,
-  );
-  const isGravityCompEnabled = gravityCompEntry?.state === motors_mirroring.GravityCompState.GC_ENABLED;
   const isFollowerBus = mirroringState?.modes?.some(
     (m) => m.id?.uniqueId === busSerialNumber && m.mode === motors_mirroring.BusMode.BR_FOLLOWER,
   );
-  const gravityCompSupported = supportsGravityComp(bus);
 
-  // Per-joint gains (motor 1-7 -> gain), falling back to the built-in
-  // default for any joint the backend hasn't reported yet (e.g. never
-  // touched on this bus).
-  const gravityCompJointGains = useMemo(() => {
+  const pwmGravityCompEntry = mirroringState?.pwmGravityComp?.find(
+    (g) => g.id?.uniqueId === busSerialNumber,
+  );
+  const isPwmGravityCompEnabled = pwmGravityCompEntry?.state === motors_mirroring.GravityCompState.GC_ENABLED;
+  const pwmGravityCompSupported = supportsPwmGravityComp(bus);
+
+  const pwmGravityCompJointDutyGains = useMemo(() => {
     const gains: Record<number, number> = {};
     for (let motorId = 1; motorId <= 7; motorId++) {
-      gains[motorId] = gravityCompEntry?.jointGainsRadPerNm?.[motorId - 1] ?? DEFAULT_GRAVITY_COMP_GAIN;
+      gains[motorId] = pwmGravityCompEntry?.jointDutyGains?.[motorId - 1] ?? DEFAULT_PWM_GRAVITY_COMP_DUTY_GAIN;
     }
     return gains;
-  }, [gravityCompEntry?.jointGainsRadPerNm]);
+  }, [pwmGravityCompEntry?.jointDutyGains]);
 
-  const [gravityCompTorqueLimit, setGravityCompTorqueLimit] = useState<number>(DEFAULT_GRAVITY_COMP_TORQUE_LIMIT);
-  const isEditingTorqueLimitRef = useRef(false);
-
-  useEffect(() => {
-    if (isEditingTorqueLimitRef.current) {
-      return;
-    }
-    if (typeof gravityCompEntry?.torqueLimit === 'number') {
-      setGravityCompTorqueLimit(gravityCompEntry.torqueLimit);
-    }
-  }, [gravityCompEntry?.torqueLimit]);
+  const [pwmGravityCompMaxDuty, setPwmGravityCompMaxDuty] = useState<number>(DEFAULT_PWM_GRAVITY_COMP_MAX_DUTY);
+  const isEditingMaxDutyRef = useRef(false);
 
   useEffect(() => {
-    if (!busSerialNumber || !gravityCompSupported) {
+    if (isEditingMaxDutyRef.current) {
       return;
     }
-    // Deliberately excludes `bus` from deps - it's a new object reference
-    // every poll (~50Hz), which would fire this on every frame regardless
-    // of whether anything actually changed. This only logs on real
-    // transitions.
-    console.log('[GravityComp] state', {
+    if (typeof pwmGravityCompEntry?.maxDuty === 'number') {
+      setPwmGravityCompMaxDuty(pwmGravityCompEntry.maxDuty);
+    }
+  }, [pwmGravityCompEntry?.maxDuty]);
+
+  useEffect(() => {
+    if (!busSerialNumber || !pwmGravityCompSupported) {
+      return;
+    }
+    console.log('[PwmGravityComp] state', {
       bus: busSerialNumber,
-      enabled: isGravityCompEnabled,
-      jointGainsRadPerNm: gravityCompEntry?.jointGainsRadPerNm,
-      torqueLimit: gravityCompEntry?.torqueLimit,
+      enabled: isPwmGravityCompEnabled,
+      jointDutyGains: pwmGravityCompEntry?.jointDutyGains,
+      maxDuty: pwmGravityCompEntry?.maxDuty,
     });
-  }, [gravityCompSupported, busSerialNumber, isGravityCompEnabled, gravityCompEntry?.jointGainsRadPerNm, gravityCompEntry?.torqueLimit]);
+  }, [pwmGravityCompSupported, busSerialNumber, isPwmGravityCompEnabled, pwmGravityCompEntry?.jointDutyGains, pwmGravityCompEntry?.maxDuty]);
 
   const setWebControlledState = useCallback((nextState: boolean) => {
     setIsWebControlled(nextState);
@@ -333,14 +329,13 @@ const BusCard: React.FC<BusCardProps> = ({
       return;
     }
 
-    // Gravity comp and any other control source (web-controlled or
-    // mirroring) both continuously write GoalPosition to this bus's own
-    // motors - if gravity comp were left running, it would fight whatever
-    // this control source tries to do 20ms later. Stop it first.
-    if (isGravityCompEnabled) {
-      console.log('[GravityComp] stopping: control source changed', { bus: busSerialNumber, sourceBusSerial });
-      await commandManager.sendGravityCompCommand({
-        type: motors_mirroring.GravityCompCommandType.GCT_STOP_GRAVITY_COMP,
+    // PWM gravity comp switches the servo out of position mode entirely,
+    // so it must stop before any other control source starts writing to
+    // this bus.
+    if (isPwmGravityCompEnabled) {
+      console.log('[PwmGravityComp] stopping: control source changed', { bus: busSerialNumber, sourceBusSerial });
+      await commandManager.sendPwmGravityCompCommand({
+        type: motors_mirroring.PwmGravityCompCommandType.PGCT_STOP_PWM_GRAVITY_COMP,
         bus: { type: motors_mirroring.BusType.MBT_ST3215, uniqueId: busSerialNumber },
       });
     }
@@ -411,9 +406,9 @@ const BusCard: React.FC<BusCardProps> = ({
       });
       setWebControlledState(false);
     }
-  }, [bus.motors, busSerialNumber, isGravityCompEnabled, setWebControlledState]);
+  }, [bus.motors, busSerialNumber, isPwmGravityCompEnabled, setWebControlledState]);
 
-  const handleGravityCompToggle = useCallback(async () => {
+  const handlePwmGravityCompToggle = useCallback(async () => {
     if (!busSerialNumber) {
       return;
     }
@@ -423,67 +418,59 @@ const BusCard: React.FC<BusCardProps> = ({
       uniqueId: busSerialNumber,
     };
 
-    // No gain/torque-limit payload needed on start - the backend seeds the
-    // running task from whatever's already staged/saved for this bus (or
-    // its configured defaults), so per-joint table edits and the torque
-    // limit field made before pressing this button already take effect.
-    const command: motors_mirroring.IGravityCompCommand = {
-      type: isGravityCompEnabled
-        ? motors_mirroring.GravityCompCommandType.GCT_STOP_GRAVITY_COMP
-        : motors_mirroring.GravityCompCommandType.GCT_START_GRAVITY_COMP,
+    const command: motors_mirroring.IPwmGravityCompCommand = {
+      type: isPwmGravityCompEnabled
+        ? motors_mirroring.PwmGravityCompCommandType.PGCT_STOP_PWM_GRAVITY_COMP
+        : motors_mirroring.PwmGravityCompCommandType.PGCT_START_PWM_GRAVITY_COMP,
       bus: target,
     };
 
-    console.log('[GravityComp] sending command', command);
-    await commandManager.sendGravityCompCommand(command);
-  }, [busSerialNumber, isGravityCompEnabled]);
+    console.log('[PwmGravityComp] sending command', command);
+    await commandManager.sendPwmGravityCompCommand(command);
+  }, [busSerialNumber, isPwmGravityCompEnabled]);
 
-  // Per-joint gain edit (from the "Gravity" column in MotorDataTable).
-  // Applies live if gravity comp is running, and is always remembered
-  // (staged) server-side regardless, ready for the next Start or an
-  // explicit Save.
-  const handleGravityCompJointGainChange = useCallback(async (motorId: number, nextGain: number) => {
+  const handlePwmGravityCompJointDutyGainChange = useCallback(async (motorId: number, nextDutyPerNm: number) => {
     if (!busSerialNumber) {
       return;
     }
 
-    const clamped = Math.min(Math.max(nextGain, 0), MAX_GRAVITY_COMP_GAIN);
+    const clamped = Math.min(Math.max(nextDutyPerNm, 0), MAX_PWM_GRAVITY_COMP_DUTY_GAIN);
     const target: motors_mirroring.IMirroringBus = {
       type: motors_mirroring.BusType.MBT_ST3215,
       uniqueId: busSerialNumber,
     };
 
-    console.log('[GravityComp] setting joint gain', { bus: busSerialNumber, motorId, gainRadPerNm: clamped });
-    await commandManager.sendGravityCompCommand({
-      type: motors_mirroring.GravityCompCommandType.GCT_SET_GAIN,
+    console.log('[PwmGravityComp] setting joint duty gain', { bus: busSerialNumber, motorId, dutyPerNm: clamped });
+    await commandManager.sendPwmGravityCompCommand({
+      type: motors_mirroring.PwmGravityCompCommandType.PGCT_SET_DUTY_GAIN,
       bus: target,
       motorId,
-      gainRadPerNm: clamped,
+      dutyPerNm: clamped,
     });
   }, [busSerialNumber]);
 
-  const commitGravityCompTorqueLimit = useCallback(async (nextValue: number) => {
+  const commitPwmGravityCompMaxDuty = useCallback(async (nextValue: number) => {
     if (!busSerialNumber) {
       return;
     }
 
-    const clamped = Math.min(Math.max(Math.round(nextValue), 0), MAX_GRAVITY_COMP_TORQUE_LIMIT);
-    setGravityCompTorqueLimit(clamped);
+    const clamped = Math.min(Math.max(Math.round(nextValue), 0), MAX_PWM_GRAVITY_COMP_MAX_DUTY);
+    setPwmGravityCompMaxDuty(clamped);
 
     const target: motors_mirroring.IMirroringBus = {
       type: motors_mirroring.BusType.MBT_ST3215,
       uniqueId: busSerialNumber,
     };
 
-    console.log('[GravityComp] setting torque limit', { bus: busSerialNumber, torqueLimit: clamped });
-    await commandManager.sendGravityCompCommand({
-      type: motors_mirroring.GravityCompCommandType.GCT_SET_TORQUE_LIMIT,
+    console.log('[PwmGravityComp] setting max duty', { bus: busSerialNumber, maxDuty: clamped });
+    await commandManager.sendPwmGravityCompCommand({
+      type: motors_mirroring.PwmGravityCompCommandType.PGCT_SET_MAX_DUTY,
       bus: target,
-      torqueLimit: clamped,
+      maxDuty: clamped,
     });
   }, [busSerialNumber]);
 
-  const handleSaveGravitySettings = useCallback(async () => {
+  const handleSavePwmGravitySettings = useCallback(async () => {
     if (!busSerialNumber) {
       return;
     }
@@ -493,9 +480,9 @@ const BusCard: React.FC<BusCardProps> = ({
       uniqueId: busSerialNumber,
     };
 
-    console.log('[GravityComp] saving settings', { bus: busSerialNumber });
-    await commandManager.sendGravityCompCommand({
-      type: motors_mirroring.GravityCompCommandType.GCT_SAVE_SETTINGS,
+    console.log('[PwmGravityComp] saving settings', { bus: busSerialNumber });
+    await commandManager.sendPwmGravityCompCommand({
+      type: motors_mirroring.PwmGravityCompCommandType.PGCT_SAVE_SETTINGS,
       bus: target,
     });
   }, [busSerialNumber]);
@@ -609,51 +596,51 @@ const BusCard: React.FC<BusCardProps> = ({
               <Camera className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-          {gravityCompSupported && (
+          {pwmGravityCompSupported && (
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={handleGravityCompToggle}
+                onClick={() => void handlePwmGravityCompToggle()}
                 disabled={!busSerialNumber || isFollowerBus}
                 className={`flex h-9 items-center gap-1.5 rounded-md border px-3 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                  isGravityCompEnabled
-                    ? "border-accent-warning-deep bg-accent-warning-deep text-surface-base"
+                  isPwmGravityCompEnabled
+                    ? "border-accent-critical bg-accent-critical text-surface-base"
                     : "border-border-subtle bg-surface-primary text-text-muted hover:text-text-primary"
                 }`}
                 title={
                   isFollowerBus
-                    ? "Gravity compensation is only available on a self-controlled or leader arm"
-                    : isGravityCompEnabled
-                      ? "Disable gravity compensation"
-                      : "Enable gravity compensation"
+                    ? "PWM gravity compensation is only available on a self-controlled or leader arm"
+                    : isPwmGravityCompEnabled
+                      ? "Disable PWM gravity compensation"
+                      : "Enable PWM (open-loop) gravity compensation - experimental, not yet validated on real hardware"
                 }
               >
                 <span
-                  className={`h-2 w-2 rounded-full ${isGravityCompEnabled ? "animate-pulse bg-surface-base" : "bg-text-muted"}`}
+                  className={`h-2 w-2 rounded-full ${isPwmGravityCompEnabled ? "animate-pulse bg-surface-base" : "bg-text-muted"}`}
                   aria-hidden="true"
                 />
-                {isGravityCompEnabled ? "Gravity Comp: ON" : "Gravity Comp"}
+                {isPwmGravityCompEnabled ? "PWM Grav Comp: ON" : "PWM Grav Comp (experimental)"}
               </button>
               <label
                 className="flex items-center gap-1 text-[10px] font-semibold uppercase text-text-muted"
-                htmlFor={`gravity-comp-torque-limit-${busSerialNumber ?? "unknown"}`}
+                htmlFor={`pwm-gravity-comp-max-duty-${busSerialNumber ?? "unknown"}`}
               >
-                Torque
+                Max Duty
                 <input
-                  id={`gravity-comp-torque-limit-${busSerialNumber ?? "unknown"}`}
+                  id={`pwm-gravity-comp-max-duty-${busSerialNumber ?? "unknown"}`}
                   type="number"
                   min={0}
-                  max={MAX_GRAVITY_COMP_TORQUE_LIMIT}
+                  max={MAX_PWM_GRAVITY_COMP_MAX_DUTY}
                   step={1}
-                  value={gravityCompTorqueLimit}
+                  value={pwmGravityCompMaxDuty}
                   disabled={!busSerialNumber || isFollowerBus}
                   onFocus={() => {
-                    isEditingTorqueLimitRef.current = true;
+                    isEditingMaxDutyRef.current = true;
                   }}
-                  onChange={(e) => setGravityCompTorqueLimit(Number(e.target.value))}
+                  onChange={(e) => setPwmGravityCompMaxDuty(Number(e.target.value))}
                   onBlur={(e) => {
-                    isEditingTorqueLimitRef.current = false;
-                    void commitGravityCompTorqueLimit(Number(e.target.value));
+                    isEditingMaxDutyRef.current = false;
+                    void commitPwmGravityCompMaxDuty(Number(e.target.value));
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
@@ -661,18 +648,18 @@ const BusCard: React.FC<BusCardProps> = ({
                     }
                   }}
                   className="h-9 w-16 rounded-md border border-border-subtle bg-surface-primary px-2 text-xs font-normal normal-case text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
-                  title="Gravity comp torque limit (global, all arm motors) - hard-capped in firmware regardless of value entered here"
-                  aria-label="Gravity compensation torque limit"
+                  title="PWM gravity comp max duty cycle (global, all arm motors, out of the servo's native +/-1000 range) - hard-capped in firmware regardless of value entered here"
+                  aria-label="PWM gravity compensation max duty"
                 />
               </label>
               <button
                 type="button"
-                onClick={() => void handleSaveGravitySettings()}
+                onClick={() => void handleSavePwmGravitySettings()}
                 disabled={!busSerialNumber || isFollowerBus}
                 className="flex h-9 items-center rounded-md border border-border-subtle bg-surface-primary px-2 text-xs font-bold text-text-muted transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
-                title="Persist the current per-joint gains and torque limit so they're restored after a restart"
+                title="Persist the current per-joint duty gains and max duty so they're restored after a restart"
               >
-                Save Gravity
+                Save PWM Settings
               </button>
             </div>
           )}
@@ -817,8 +804,8 @@ const BusCard: React.FC<BusCardProps> = ({
               secondaryCameraFit={secondaryCameraFit}
               onPrimaryCameraFitToggle={() => setPrimaryCameraFit((fit) => (fit === "contain" ? "cover" : "contain"))}
               onSecondaryCameraFitToggle={() => setSecondaryCameraFit((fit) => (fit === "contain" ? "cover" : "contain"))}
-              gravityCompJointGains={gravityCompSupported ? gravityCompJointGains : undefined}
-              onGravityCompJointGainChange={handleGravityCompJointGainChange}
+              pwmGravityCompJointDutyGains={pwmGravityCompSupported ? pwmGravityCompJointDutyGains : undefined}
+              onPwmGravityCompJointDutyGainChange={handlePwmGravityCompJointDutyGainChange}
             />
             <CameraHudControls
               cameraLayout={cameraLayout}
@@ -845,8 +832,8 @@ const BusCard: React.FC<BusCardProps> = ({
             showCalibrateButton={true}
             needsCalibration={needsCalibration}
             isWebControlled={isWebControlled}
-            gravityCompJointGains={gravityCompSupported ? gravityCompJointGains : undefined}
-            onGravityCompJointGainChange={handleGravityCompJointGainChange}
+            pwmGravityCompJointDutyGains={pwmGravityCompSupported ? pwmGravityCompJointDutyGains : undefined}
+            onPwmGravityCompJointDutyGainChange={handlePwmGravityCompJointDutyGainChange}
           />
         ) : (
           <>
@@ -898,8 +885,8 @@ const BusCard: React.FC<BusCardProps> = ({
                   bus={bus}
                   busIndex={busIndex}
                   isWebControlled={isWebControlled}
-                  gravityCompJointGains={gravityCompSupported ? gravityCompJointGains : undefined}
-                  onGravityCompJointGainChange={handleGravityCompJointGainChange}
+                  pwmGravityCompJointDutyGains={pwmGravityCompSupported ? pwmGravityCompJointDutyGains : undefined}
+                  onPwmGravityCompJointDutyGainChange={handlePwmGravityCompJointDutyGainChange}
                 />
               </div>
             </div>
