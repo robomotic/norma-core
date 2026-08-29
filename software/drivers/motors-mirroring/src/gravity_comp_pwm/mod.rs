@@ -19,7 +19,7 @@ use parking_lot::RwLock;
 
 use crate::config::{
     clamp_pwm_gravity_comp_duty_gain, clamp_pwm_gravity_comp_max_duty, MotorConfig,
-    GRAVITY_COMP_REFRESH_INTERVAL, GRAVITY_COMP_TORQUE_LIMIT_CEILING,
+    GRAVITY_COMP_REFRESH_INTERVAL,
 };
 use crate::gravity_comp::elrobot_dynamics::{gravity_torques, JOINT_COUNT, JOINT_LIMITS_RAD};
 use crate::gravity_comp::control::raw_to_joint_angle;
@@ -282,7 +282,18 @@ impl GravityCompPwm {
             relock_and_enable.push(Command {
                 target_bus_id: bus_id.to_string(),
                 motor_id: motor_id as u32,
-                command: MotorCommand::TorqueLimit(GRAVITY_COMP_TORQUE_LIMIT_CEILING),
+                // Real-hardware finding: at the servo's own default
+                // TorqueLimit (500/1000, 50% - the same effort ceiling
+                // already trusted for ordinary teleoperation/mirroring on
+                // this exact arm), duty values well under max_duty still
+                // produced no felt holding force at any joint. This was
+                // originally set to GRAVITY_COMP_TORQUE_LIMIT_CEILING
+                // (150/1000, 15%) as a defensive guess before it was known
+                // whether TorqueLimit even constrains output in open-loop
+                // PWM mode at all - it evidently does. Using the same
+                // value normal operation already runs at, rather than a
+                // fresh, unprecedented number.
+                command: MotorCommand::TorqueLimit(st3215::presets::DEFAULT_TORQUE_LIMIT),
             });
         }
         for &motor_id in &ARM_MOTOR_IDS {
