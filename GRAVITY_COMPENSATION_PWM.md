@@ -14,13 +14,43 @@ the sibling `CLAUDE.md` there for the terse agent-facing version of this
 doc). Read `GRAVITY_COMPENSATION.md` first if you haven't — this doc assumes
 familiarity with that one and focuses on what's different.
 
-**Status: not yet validated on real hardware.** The original gravity-comp
-feature was tuned and confirmed on a physical arm before merge. This one has
-only been checked with the unit tests in `control_pwm.rs`. If you're the one
-testing this on hardware for the first time: start `duty_per_nm` at `0` (the
-default), raise it in small steps, and keep a hand near the arm's power
-switch — open-loop PWM has no position feedback stopping a joint at a
-mechanical limit if something is misconfigured.
+**Status: validated on a real ElRobot leader arm** (2026-08-29), after fixing
+several issues bring-up surfaced — see below. If you're picking this up
+fresh: start `duty_per_nm` at `0` (the default), raise it in small steps,
+and keep a hand near the arm's power switch — open-loop PWM has no position
+feedback stopping a joint at a mechanical limit if something is
+misconfigured.
+
+## ⚠️ Critical finding from hardware bring-up: the EEPROM cache trap
+
+**If you're debugging something where a register you just wrote via
+`Inference::send_st3215_commands` keeps reading back its old value in every
+broadcast — this is a known trap, not a new bug.** Full writeup in
+`software/drivers/st3215/CLAUDE.md`. Short version:
+
+The st3215 driver caches each motor's EEPROM region **once**, at first
+connect, and never refreshes it unless something explicitly invalidates
+that motor's cache entry. This module's `Mode` register switch (EEPROM,
+address `0x21`) goes through the generic `sync_write` command path, which
+did **not** invalidate that cache for any address, ever — so every
+broadcast kept reporting `Mode = 0` (whatever was cached before this
+feature ever ran), no matter how long the servo had actually been in
+open-loop PWM mode. The write itself worked; only the readback lied.
+
+This silently defeated two independently-correct fixes
+(`inference::model::correct_pwm_mode_position` and station-viewer's
+`getMotorPosition`), both of which gate a position-correction formula on
+"is this motor's `Mode` byte currently `2`" — a flag that could never
+become true. **Two full redeploy cycles happened before this was traced
+to the actual cause**, by cross-checking a raw register dump against known-
+good anchor registers (`TorqueLimit`, `Lock`, `PresentTemperature` — all
+correct at their expected offsets) to rule out a parsing bug before
+suspecting the cache.
+
+Fixed in `st3215/src/port.rs`: `sync_write` now invalidates every motor it
+touches whenever the target address falls in the EEPROM range, so the next
+poll re-reads fresh. This protects any future feature writing EEPROM
+registers via `sync_write`, not just this one's `Mode` switch.
 
 ## Why this is possible: the servo's other mode
 

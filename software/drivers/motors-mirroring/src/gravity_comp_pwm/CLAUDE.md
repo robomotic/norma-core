@@ -13,6 +13,20 @@ before merge), this module has only been verified with the unit tests in
 increments; stay near a physical way to cut power to the arm for the first
 test.
 
+## Read this first: the EEPROM cache trap
+
+If you're chasing a bug where a register you *just wrote* via
+`Inference::send_st3215_commands` keeps reading back its old value in every
+broadcast forever - this is not a bug in your correction logic. See
+`st3215/CLAUDE.md`'s "EEPROM cache trap" section. Short version: the st3215
+driver caches each motor's EEPROM region once at connect and never
+refreshes it unless something explicitly invalidates that motor's cache
+entry; the generic `sync_write` path this module's `Mode` register switch
+uses didn't do that invalidation until it was fixed at the driver level.
+Two fully-correct fixes to `correct_pwm_mode_position` (here and in
+station-viewer's `motor-parser.ts`) silently did nothing for this exact
+reason before the real fix was found - don't repeat that loop.
+
 ## The mechanism
 
 `gravity_comp`'s `CLAUDE.md` explains that ST3215 servos have no native
