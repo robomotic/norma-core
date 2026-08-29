@@ -56,11 +56,6 @@ export class CommandManager {
         await this.sendCommand(drivers.StationCommandType.STC_MOTOR_MIRRORING_COMMAND, body);
     }
 
-    public async sendGravityCompCommand(command: motors_mirroring.IGravityCompCommand): Promise<void> {
-        const body = motors_mirroring.GravityCompCommand.encode(command).finish();
-        await this.sendCommand(drivers.StationCommandType.STC_GRAVITY_COMP_COMMAND, body);
-    }
-
     public async sendPwmGravityCompCommand(command: motors_mirroring.IPwmGravityCompCommand): Promise<void> {
         const body = motors_mirroring.PwmGravityCompCommand.encode(command).finish();
         await this.sendCommand(drivers.StationCommandType.STC_PWM_GRAVITY_COMP_COMMAND, body);

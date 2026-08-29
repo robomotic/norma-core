@@ -17,8 +17,6 @@ interface BusWebGLRendererProps {
   isLeader?: boolean;
   inCalibrationView?: boolean;
   isWebControlled?: boolean;
-  gravityCompJointGains?: Record<number, number>;
-  onGravityCompJointGainChange?: (motorId: number, value: number) => void;
   pwmGravityCompJointDutyGains?: Record<number, number>;
   onPwmGravityCompJointDutyGainChange?: (motorId: number, value: number) => void;
 }
@@ -36,7 +34,7 @@ const BusWebGLRendererComponent = forwardRef<BusWebGLRendererRef, BusWebGLRender
     },
   }));
 
-  const { bus, showMotorData, busIndex, isWebControlled, selectedVideoSourceId, showCalibrateButton, needsCalibration, inCalibrationView, gravityCompJointGains, onGravityCompJointGainChange, pwmGravityCompJointDutyGains, onPwmGravityCompJointDutyGainChange } = props;
+  const { bus, showMotorData, busIndex, isWebControlled, selectedVideoSourceId, showCalibrateButton, needsCalibration, inCalibrationView, pwmGravityCompJointDutyGains, onPwmGravityCompJointDutyGainChange } = props;
 
   return (
     <div className="relative w-full h-full">
@@ -48,8 +46,6 @@ const BusWebGLRendererComponent = forwardRef<BusWebGLRendererRef, BusWebGLRender
               bus={bus}
               busIndex={busIndex}
               isWebControlled={isWebControlled}
-              gravityCompJointGains={gravityCompJointGains}
-              onGravityCompJointGainChange={onGravityCompJointGainChange}
               pwmGravityCompJointDutyGains={pwmGravityCompJointDutyGains}
               onPwmGravityCompJointDutyGainChange={onPwmGravityCompJointDutyGainChange}
             />
